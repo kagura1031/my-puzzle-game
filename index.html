@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Royal Puzzle Mobile</title>
+    
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+
+    <style>
+        :root {
+            --grid-size: 7;
+            --cell-gap: 1.5vw;
+            --main-gold: #f0a500;
+        }
+        
+        * {
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body { 
+            background: radial-gradient(circle, #2e2e4e 0%, #1a1a2e 100%); 
+            display: flex; flex-direction: column; justify-content: center; align-items: center; 
+            height: 100vh; margin: 0; color: white; font-family: sans-serif; overflow: hidden;
+            touch-action: none;
+        }
+
+        #ui { text-align: center; width: 100%; margin-bottom: 2vh; z-index: 10; }
+        #score { font-size: 10vw; color: var(--main-gold); font-weight: bold; text-shadow: 0 0 15px rgba(240,165,0,0.5); }
+        #timer { font-size: 5vw; opacity: 0.8; }
+
+        #game-container { position: relative; }
+        
+        #grid { 
+            display: grid; 
+            grid-template-columns: repeat(var(--grid-size), 12vw); 
+            grid-template-rows: repeat(var(--grid-size), 12vw);
+            grid-gap: var(--cell-gap); 
+            background: rgba(255, 255, 255, 0.1); padding: 2.5vw; border-radius: 5vw; 
+            box-shadow: 0 15px 35px rgba(0,0,0,0.6); border: 2px solid #444;
+            position: relative;
+        }
+        
+        .cell { 
+            width: 12vw; height: 12vw; border-radius: 2.5vw; 
+            display: flex; justify-content: center; align-items: center; 
+            font-size: 8vw; background: #3a3a5e; transition: transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            position: relative;
+        }
+        
+        .cell span { pointer-events: none; display: block; }
+        .cell.selected { transform: scale(1.15); z-index: 5; box-shadow: 0 0 20px #fff; }
+
+        /* 特殊アイテムの見た目 */
+        .cell.bomb { background: #ff4d4d; box-shadow: 0 0 15px #ff4d4d; border: 1px solid #fff; }
+        .cell.rocket { background: #4d94ff; box-shadow: 0 0 15px #4d94ff; border: 1px solid #fff; }
+
+        /* アニメーション */
+        @keyframes popIn { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+        .new-piece { animation: popIn 0.3s ease-out; }
+
+        #effect-layer { position: absolute; top: 0; left: 0; pointer-events: none; width: 100%; height: 100%; z-index: 20; }
+        .particle { position: absolute; border-radius: 50%; pointer-events: none; }
+        
+        .combo-text { 
+            position: absolute; color: #fff; font-weight: bold; font-size: 8vw; 
+            text-shadow: 0 0 10px var(--main-gold); 
+            animation: floatUp 0.8s ease-out forwards; pointer-events: none;
+        }
+        @keyframes floatUp { 0% { transform: translate(-50%, 0); opacity: 1; } 100% { transform: translate(-50%, -100px); opacity: 0; } }
+
+        /* オーバーレイ */
+        .overlay {
+            position: absolute; top: -5%; left: -5%; width: 110%; height: 110%;
+            background: rgba(0,0,0,0.85); display: flex; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 100; border-radius: 5vw;
+        }
+        .btn {
+            padding: 4vw 12vw; font-size: 6vw; background: linear-gradient(var(--main-gold), #d08400);
+            color: white; border: none; border-radius: 10vw; font-weight: bold; box-shadow: 0 5px 15px rgba(0,0,0,0.4);
+        }
+        .hidden { display: none !important; }
+        .shake { animation: shake 0.3s cubic-bezier(.36,.07,.19,.97) both; }
+        @keyframes shake { 10%, 90% { transform: translate3d(-1px, 0, 0); } 20%, 80% { transform: translate3d(2px, 0, 0); } 40%, 60% { transform: translate3d(-4px, 0, 0); } }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div id="score">0</div>
+        <div id="timer">TIME: 60</div>
+    </div>
+
+    <div id="game-container">
+        <div id="grid"></div>
+        <div id="effect-layer"></div>
+
+        <div id="start-screen" class="overlay">
+            <h1 style="font-size: 10vw; margin-bottom: 5vh;">ROYAL PUZZLE</h1>
+            <button class="btn" id="start-btn">GAME START</button>
+            <p style="margin-top: 3vh; font-size: 3vw; color: #888;">スライドでピースを入れ替え！</p>
+        </div>
+
+        <div id="result-screen" class="overlay hidden">
+            <h2 style="font-size: 8vw; color: #aaa;">TIME UP!</h2>
+            <div id="final-score-val" style="font-size: 15vw; color: var(--main-gold); font-weight: bold; margin: 2vh 0;">0</div>
+            <button class="btn" onclick="location.reload()">RETRY</button>
+        </div>
+    </div>
+
+<script>
+// --- サウンド設定 (ブラウザ標準) ---
+const SOUNDS = {
+    pop: new Audio('https://actions.google.com/sounds/v1/water/clipping_water_drops.ogg'),
+    bomb: new Audio('https://actions.google.com/sounds/v1/science_fiction/beaming_up.ogg'),
+    match: new Audio('https://actions.google.com/sounds/v1/cartoon/clink_clank.ogg')
+};
+
+function playSound(name) {
+    const s = SOUNDS[name];
+    s.currentTime = 0;
+    s.play().catch(()=>{});
+}
+
+function vibrate(ms) {
+    if ("vibrate" in navigator) navigator.vibrate(ms);
+}
+
+// --- ゲームロジック ---
+const size = 7;
+const types = ['🍎', '💎', '🌟', '🍀', '🔥'];
+const BOMB = '💣', ROCKET = '🚀';
+let grid = [], score = 0, timeLeft = 60, isProcessing = false, gameActive = false, timerInterval;
+let startIdx = null;
+
+const gridEl = document.getElementById('grid');
+const effectLayer = document.getElementById('effect-layer');
+
+document.getElementById('start-btn').addEventListener('click', () => {
+    Object.values(SOUNDS).forEach(s => { s.play(); s.pause(); });
+    startGame();
+});
+
+function startGame() {
+    document.getElementById('start-screen').classList.add('hidden');
+    score = 0; timeLeft = 60;
+    initGrid();
+    gameActive = true;
+    timerInterval = setInterval(() => {
+        timeLeft--;
+        document.getElementById('timer').innerText = `TIME: ${timeLeft}`;
+        if(timeLeft <= 0) endGame();
+    }, 1000);
+}
+
+function endGame() {
+    gameActive = false;
+    clearInterval(timerInterval);
+    document.getElementById('final-score-val').innerText = score;
+    document.getElementById('result-screen').classList.remove('hidden');
+}
+
+function initGrid() {
+    gridEl.innerHTML = ''; grid = [];
+    for (let i = 0; i < size * size; i++) {
+        let t;
+        do { t = types[Math.floor(Math.random() * types.length)]; } 
+        while ((i>=2 && grid[i-1]===t && grid[i-2]===t) || (i>=size*2 && grid[i-size]===t && grid[i-size*2]===t));
+        grid[i] = t;
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.index = i;
+        cell.onmousedown = (e) => startSlide(i, e);
+        cell.ontouchstart = (e) => startSlide(i, e);
+        cell.onmouseenter = () => endSlide(i);
+        gridEl.appendChild(cell);
+    }
+    render();
+}
+
+function startSlide(i, e) {
+    if(isProcessing || !gameActive) return;
+    startIdx = i;
+    document.querySelectorAll('.cell')[i].classList.add('selected');
+}
+
+window.ontouchend = (e) => {
+    if(startIdx === null) return;
+    const touch = e.changedTouches[0];
+    const endEl = document.elementFromPoint(touch.clientX, touch.clientY);
+    if(endEl && endEl.dataset && endEl.dataset.index) {
+        endSlide(parseInt(endEl.dataset.index));
+    } else {
+        cancelSlide();
+    }
+};
+
+async function endSlide(target) {
+    if(startIdx === null || startIdx === target) return;
+    const i = startIdx;
+    startIdx = null;
+    document.querySelectorAll('.cell')[i].classList.remove('selected');
+
+    const dist = Math.abs(Math.floor(i/size) - Math.floor(target/size)) + Math.abs(i%size - target%size);
+    if (dist === 1) {
+        isProcessing = true;
+        swap(i, target);
+        render();
+
+        let triggered = false;
+        if(isSpecial(grid[i]) || isSpecial(grid[target])) {
+            triggered = true;
+            if(grid[i]===BOMB || grid[target]===BOMB) { vibrate([100, 50, 100]); playSound('bomb'); explode(grid[i]===BOMB?i:target, 1); }
+            else { vibrate(50); playSound('bomb'); explode(grid[i]===ROCKET?i:target, 10); }
+            await processBoard();
+        }
+
+        if (!triggered && !await checkMatches()) {
+            await new Promise(r => setTimeout(r, 200));
+            swap(i, target);
+        }
+        isProcessing = false;
+        render();
+    }
+}
+
+function cancelSlide() {
+    if(startIdx !== null) document.querySelectorAll('.cell')[startIdx].classList.remove('selected');
+    startIdx = null;
+}
+
+function swap(a, b) { [grid[a], grid[b]] = [grid[b], grid[a]]; }
+function isSpecial(t) { return t === BOMB || t === ROCKET; }
+
+async function checkMatches() {
+    let toRemove = new Set();
+    let found = false;
+    for(let i=0; i<size*size; i++) {
+        let r = Math.floor(i/size), c = i%size;
+        if(c < size-2 && grid[i] && !isSpecial(grid[i]) && grid[i] === grid[i+1] && grid[i] === grid[i+2]) {
+            let m=3; while(c+m<size && grid[i]===grid[i+m]) m++;
+            if(m===4) grid[i]=ROCKET; else if(m>=5) grid[i]=BOMB;
+            for(let x=0; x<m; x++) toRemove.add(i+x); found=true;
+        }
+        if(r < size-2 && grid[i] && !isSpecial(grid[i]) && grid[i] === grid[i+size] && grid[i] === grid[i+size*2]) {
+            let m=3; while(r+m<size && grid[i]===grid[i+m*size]) m++;
+            if(m===4) grid[i]=ROCKET; else if(m>=5) grid[i]=BOMB;
+            for(let x=0; x<m; x++) toRemove.add(i+x*size); found=true;
+        }
+    }
+    if(found) {
+        playSound('match');
+        score += toRemove.size * 10;
+        document.getElementById('score').innerText = score;
+        toRemove.forEach(idx => {
+            const el = document.querySelectorAll('.cell')[idx];
+            createParticles(el.offsetLeft + el.offsetWidth/2, el.offsetTop + el.offsetHeight/2);
+            if(!isSpecial(grid[idx])) grid[idx] = null;
+        });
+        showComboText();
+        await processBoard();
+        return true;
+    }
+    return false;
+}
+
+function explode(idx, range) {
+    const r = Math.floor(idx/size), c = idx%size;
+    gridEl.classList.add('shake');
+    setTimeout(() => gridEl.classList.remove('shake'), 300);
+    for(let i=0; i<size*size; i++) {
+        let ir = Math.floor(i/size), ic = i%size;
+        if(range === 1) { if(Math.abs(r-ir) <= 1 && Math.abs(c-ic) <= 1) grid[i] = null; }
+        else { if(ir === r || ic === c) grid[i] = null; }
+    }
+}
+
+async function processBoard() {
+    render(); await new Promise(r => setTimeout(r, 250));
+    fillGrid(); render(); await new Promise(r => setTimeout(r, 250));
+    await checkMatches();
+}
+
+function fillGrid() {
+    for(let c=0; c<size; c++) {
+        let empty = 0;
+        for(let r=size-1; r>=0; r--) {
+            if(!grid[r*size+c]) empty++;
+            else if(empty > 0) { grid[(r+empty)*size+c] = grid[r*size+c]; grid[r*size+c] = null; }
+        }
+        for(let r=0; r<empty; r++) grid[r*size+c] = types[Math.floor(Math.random()*types.length)];
+    }
+}
+
+function render() {
+    const cells = document.querySelectorAll('.cell');
+    grid.forEach((t, i) => {
+        const isNew = cells[i].innerHTML === '' && t !== null;
+        cells[i].innerHTML = t ? `<span>${t}</span>` : '';
+        cells[i].className = 'cell' + (t===BOMB?' bomb':t===ROCKET?' rocket':'') + (isNew?' new-piece':'');
+    });
+}
+
+function createParticles(x, y) {
+    for(let i=0; i<8; i++) {
+        const p = document.createElement('div');
+        p.className = 'particle';
+        p.style.left = x + 'px'; p.style.top = y + 'px';
+        p.style.width = p.style.height = (Math.random()*2+1) + 'vw';
+        p.style.background = '#fff';
+        effectLayer.appendChild(p);
+        const a = Math.random()*Math.PI*2, s = Math.random()*4+2;
+        let vx = Math.cos(a)*s, vy = Math.sin(a)*s, op = 1;
+        const anim = setInterval(() => {
+            x+=vx; y+=vy; vy+=0.1; op-=0.03;
+            p.style.left=x+'px'; p.style.top=y+'px'; p.style.opacity=op;
+            if(op<=0) { clearInterval(anim); p.remove(); }
+        }, 20);
+    }
+}
+
+function showComboText() {
+    const txt = document.createElement('div');
+    txt.className = 'combo-text';
+    txt.innerText = 'EXCELLENT!';
+    txt.style.left = '50%'; txt.style.top = '40%';
+    effectLayer.appendChild(txt);
+    setTimeout(() => txt.remove(), 800);
+}
+</script>
+</body>
+</html>
